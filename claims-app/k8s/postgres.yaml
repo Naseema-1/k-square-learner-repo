@@ -29,7 +29,7 @@ spec:
             - name: POSTGRES_PASSWORD      # read from the Secret in config.yaml
               valueFrom:
                 secretKeyRef:
-                  name: claimdesk-secret
+                name: claimdesk-secret
                   key: POSTGRES_PASSWORD
           ports:
             - containerPort: 5432

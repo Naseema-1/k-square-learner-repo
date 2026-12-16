@@ -1,8 +1,26 @@
-# Non-secret settings only. Keep the DATABASE_URL value in the Kubernetes
-# Secret named claimdesk-secret; do not commit secret values to this file.
+# Settings for ClaimDesk, given to the app from outside the image.
+#
+# TODO (1 of 3): choose a database password and put it in BOTH places marked
+# CHANGE_ME below. They must match, or the app cannot log in to the database.
+# Use only letters and numbers (symbols such as @ : / break the DATABASE_URL).
+
+# Settings that are not secret.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: claimdesk-config
 data:
   APP_ENV: "dev"
+---
+# Secrets. On Day 1 we write them here to keep things simple.
+# Never commit real passwords: on Day 4 this moves to proper secret handling.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: claimdesk-secret
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "Naseema#2306"
+  # Format: postgresql://USER:PASSWORD@HOST:PORT/DATABASE
+  # HOST is "postgres": the name of the database's Service in postgres.yaml.
+  DATABASE_URL: "postgresql://claims:Naseema#2306@postgres:5432/claims"

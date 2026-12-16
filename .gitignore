@@ -4,3 +4,4 @@ __pycache__/
 .venv/
 .env
 /claims-app/k8s/config.yaml
+/server/terraform.tfvars

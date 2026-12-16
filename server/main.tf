@@ -13,7 +13,7 @@ terraform {
 
 # 2. Where to build: AWS, in Mumbai.
 provider "aws" {
-  region = "ap-south-1"
+  region = "eu-north-1"
 }
 
 # 3. A lookup, not a build: find the newest Ubuntu Linux image in AWS.

@@ -1,37 +1,44 @@
-# The claims app: 2 copies behind one Service.
+# The claims app: copies of ClaimDesk behind one Service.
+# Two TODO lines to fill in this file (2 and 3 of 3).
+
+# The Deployment: "keep N copies of the app running".
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: claimdesk
 spec:
-  replicas: 2
+  replicas: 2                # TODO (2 of 3): we want 2 copies, so one can fail while the other serves
   selector:
     matchLabels:
-      app: claimdesk
+      app: claimdesk         # manage the pods that carry this label
   template:
     metadata:
       labels:
-        app: claimdesk
+        app: claimdesk       # every pod made from this template gets the label
     spec:
       containers:
         - name: claimdesk
+          # TODO (3 of 3): put your Project ID in place of YOUR_PROJECT_ID.
+          # The task gives a one-line command that does it for you.
           image: 003678937492.dkr.ecr.eu-north-1.amazonaws.com/dev/claimdesk:latest
           ports:
-            - containerPort: 8000
+            - containerPort: 8000      # the app listens on port 8000
           env:
-            - name: APP_ENV
+            - name: APP_ENV            # read from the ConfigMap in config.yaml
               valueFrom:
                 configMapKeyRef:
                   name: claimdesk-config
                   key: APP_ENV
-            - name: DATABASE_URL
+                  - name: DATABASE_URL       # read from the Secret in config.yaml
               valueFrom:
                 secretKeyRef:
                   name: claimdesk-secret
                   key: DATABASE_URL
-            - name: ENABLE_CRASH_ENDPOINT   # class demo only
+            - name: ENABLE_CRASH_ENDPOINT   # class demo only: turns on POST /admin/crash
               value: "true"
 ---
+# The Service: one fixed address. Requests on port 80 go to port 8000
+# on one of the pods with the label app: claimdesk.
 apiVersion: v1
 kind: Service
 metadata:

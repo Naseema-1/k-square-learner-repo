@@ -1,15 +1,8 @@
-# Exclude source-control data, local dependencies, tests, and Kubernetes manifests.
 .git
-.gitignore
-.venv
 tests/
 k8s/
 __pycache__/
 *.pyc
-.pytest_cache/
 .env
 .env.*
-.dockerignore
-Dockerfile
 Dockerfile.original
-README.md
