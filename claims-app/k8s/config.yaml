@@ -20,7 +20,15 @@ metadata:
   name: claimdesk-secret
 type: Opaque
 stringData:
+<<<<<<< HEAD
   POSTGRES_PASSWORD: "Naseema#2306"
   # Format: postgresql://USER:PASSWORD@HOST:PORT/DATABASE
   # HOST is "postgres": the name of the database's Service in postgres.yaml.
   DATABASE_URL: "postgresql://claims:Naseema#2306@postgres:5432/claims"
+=======
+  POSTGRES_PASSWORD: "CHANGE_ME"
+  # Format: postgresql://USER:PASSWORD@HOST:PORT/DATABASE
+  # HOST is "postgres": the name of the database's Service in postgres.yaml.
+  DATABASE_URL: "postgresql://claims:CHANGE_ME@postgres:5432/claims"
+
+>>>>>>> 674aad7f9f80c35b5b57a525b93b1b5ad51281c6
