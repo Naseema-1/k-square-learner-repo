@@ -1,42 +1,113 @@
-# Day 1 — ClaimDesk Kubernetes Deployment
+# Day 2 – ClaimDesk Deployment and Recovery Testing on AWS EKS
+
+**Date:** 15 December 2026  
+**Project:** ClaimDesk – Insurance Claims Management  
+**Scope:** Kubernetes deployment, networking, application verification and failure recovery  
+**Practical status:** Completed; final GitHub submission pending verification
 
 ## 1. Objective
 
-Deploy ClaimDesk on Amazon EKS with two application replicas and one PostgreSQL replica, verify API and database connectivity, and demonstrate Kubernetes self-healing and the effect of pod deletion on database persistence. This section documents the Kubernetes portion of the mentor's Day 1 task (Steps 3–5).
+Deploy the existing ClaimDesk application image on Amazon EKS, configure communication with PostgreSQL, maintain two application replicas, and verify application functionality and Kubernetes self-healing. The exercise also demonstrates the consequences of running a database without persistent storage.
 
 ## 2. Deployment Environment
 
-AWS was used in place of Google Cloud for the classroom lab.
-
 | Component | Configuration |
 |---|---|
-| Management VM | AWS EC2 (Ubuntu) |
-| Kubernetes cluster | Amazon EKS — `vilas1-cluster` |
-| Region | `eu-north-1` |
-| Worker nodes | 3 Ready nodes (`t3.micro`) |
-| Namespace | `default` |
-| Working directory | `~/fde/claims-app` |
+| Cloud provider | AWS |
+| Management machine | EC2, Ubuntu |
+| Region | eu-north-1 |
+| EKS cluster | vilas1-cluster |
+| Node group | vilas-nodegroup |
+| Worker nodes | 3 Ready nodes, t3.micro |
+| Namespace | default |
+| Image registry | Amazon ECR |
+| Repository | dev/claimdesk |
+| Application replicas | 2 |
+| PostgreSQL replicas | 1 |
 
-Cluster connectivity was verified using `kubectl get nodes`. The cluster initially had one worker and was expanded to three Ready workers during the lab. The existing ClaimDesk image was available in Amazon ECR; no image rebuild was required for this deployment.
+The original assignment uses GCP; AWS EKS and ECR were used as equivalent services for this lab. The existing application image was reused; Docker optimization is documented separately.
 
-```bash
-kubectl get nodes
-kubectl get pods -A -o wide
+### Architecture
+
+```text
+EC2 terminal (curl / seed.py)
+        |
+        | localhost:8080 (kubectl port-forward)
+        v
+ClaimDesk Service (80 -> 8000)
+        |
+        +---------------------+
+        v                     v
+ClaimDesk Pod 1        ClaimDesk Pod 2
+        |                     |
+        +----------+----------+
+                   v
+          PostgreSQL Service (5432)
+                   |
+                   v
+          PostgreSQL Pod (emptyDir)
 ```
 
-## 3. Kubernetes Configuration
+Both application replicas use configuration from a ConfigMap and Secret. Normal Service traffic can reach eligible replicas; port forwarding selects a single backing pod. EKS workers obtain the application image from ECR.
 
-### config.yaml
+## 3. Cluster Access and Verification
 
-Completed TODO 1 by replacing both database password placeholders. Configured the ConfigMap and Secret with the application environment, PostgreSQL password and database connection URL. The ConfigMap supplies `APP_ENV=dev`. The Secret supplies `POSTGRES_PASSWORD` to PostgreSQL and `DATABASE_URL` to ClaimDesk. Both password values were made consistent. The database hostname in the connection URL is `postgres`, the Kubernetes Service name. The modified file must not be submitted because it contains credentials.
+The EC2 terminal was used to manage the EKS cluster through kubectl.
 
-### postgres.yaml
+```bash
+sudo -i
+cd ~/fde/claims-app
+kubectl get nodes
+kubectl get pods -A
+```
 
-Used the existing PostgreSQL deployment without modification: `postgres:16-alpine`, one replica, port 5432 and `emptyDir` storage mounted at `/var/lib/postgresql/data`. The existing Service provides a stable database endpoint for both application replicas. No changes were made to this manifest.
+Three worker nodes were available. The kubeconfig context alias `vilas-cluster` pointed to the actual EKS cluster `vilas1-cluster`. The following commands are useful for reproducing or verifying cluster access:
 
-### app.yaml
+```bash
+aws eks update-kubeconfig --region eu-north-1 --name vilas1-cluster
+kubectl config current-context
+kubectl get nodes -o wide
+```
 
-Completed TODO 2 and TODO 3 by setting two application replicas and replacing the original registry address with AWS ECR.
+The application resources were deployed in the existing `default` namespace; no new application namespace was required.
+
+## 4. Kubernetes Manifest Configuration
+
+The supplied manifests were inspected before deployment.
+
+| File | Action |
+|---|---|
+| k8s/config.yaml | Completed database credential placeholders (TODO 1) |
+| k8s/postgres.yaml | Used unchanged |
+| k8s/app.yaml | Configured replicas and ECR image (TODOs 2 and 3) |
+
+### 4.1 ConfigMap and Secret (TODO 1)
+
+The `claimdesk-config` ConfigMap provides `APP_ENV: dev`. The `claimdesk-secret` Secret supplies `POSTGRES_PASSWORD` and `DATABASE_URL`. Both password placeholders were replaced with matching values.
+
+Redacted connection format:
+
+```text
+postgresql://claims:<PASSWORD>@postgres:5432/claims
+```
+
+The hostname `postgres` resolves to the PostgreSQL Service using Kubernetes DNS. This allows application pods to connect without depending on a changing pod IP address.
+
+```bash
+grep -rn 'CHANGE_ME\|YOUR_PROJECT_ID' k8s/
+```
+
+The remaining `CHANGE_ME` occurrence was in a comment, not an active configuration value. Actual credentials are intentionally omitted. The modified config.yaml must not be committed.
+
+### 4.2 PostgreSQL configuration
+
+The supplied `postgres.yaml` defines a single PostgreSQL replica using `postgres:16-alpine`, a Service on port 5432, and database credentials referenced from the Secret. Its database name and username are `claims`.
+
+The data directory `/var/lib/postgresql/data` is backed by an `emptyDir` volume. This temporary storage survives container restarts within the same pod but is removed when the pod is deleted. No changes were made to this manifest.
+
+### 4.3 ClaimDesk configuration (TODOs 2 and 3)
+
+The application Deployment was updated to maintain two replicas and use the existing ECR image.
 
 ```yaml
 replicas: 2
@@ -46,57 +117,96 @@ replicas: 2
 image: 003678937492.dkr.ecr.eu-north-1.amazonaws.com/dev/claimdesk:latest
 ```
 
-The existing ClusterIP Service exposes port 80 and forwards requests to container port 8000. The selector `app: claimdesk` matches the application pod labels. Application configuration is injected through ConfigMap and Secret references. The placeholder check showed only a remaining explanatory comment in `config.yaml`, not an unresolved password value.
+The application listens on port 8000. Its ClusterIP Service exposes port 80 with targetPort 8000 and selects pods labeled `app: claimdesk`. The application receives `APP_ENV` from the ConfigMap and `DATABASE_URL` from the Secret.
 
-## 4. Kubernetes Deployment
+## 5. Applying the Kubernetes Resources
+
+Configuration and database resources were applied first, followed by the application.
 
 ```bash
 kubectl apply -f k8s/config.yaml -f k8s/postgres.yaml
 kubectl apply -f k8s/app.yaml
-kubectl get pods -o wide
+kubectl get pods -n default -o wide
+kubectl get svc -n default
 ```
 
-| Component | Replicas | Status |
-|---|---:|---|
-| ClaimDesk | 2 | Running |
-| PostgreSQL | 1 | Running |
+| Service | Type | Cluster IP | Port |
+|---|---|---|---|
+| claimdesk | ClusterIP | 10.100.80.171 | 80/TCP |
+| postgres | ClusterIP | 10.100.198.23 | 5432/TCP |
 
-The configuration and database resources were applied first, followed by the application Deployment and Service. The final observed state was three running workload pods in the `default` namespace.
+The desired deployment state was two ClaimDesk pods and one PostgreSQL pod.
 
-## 5. Pod Scheduling Issue
+## 6. Troubleshooting and Resolution
 
-One application pod initially remained Pending with the scheduling error `Too many pods`. Scaled down the unused `naseema` deployment in `default` and `vilas-nginx` deployment in `vilas`. Each of the three nodes had a four-pod limit, including system pods. Both ClaimDesk replicas eventually reached Running. This demonstrated the importance of worker-node pod capacity. The exact final capacity adjustment was not recorded.
+### 6.1 InvalidImageName
+
+An incorrectly duplicated registry address caused an `InvalidImageName` error. The image field was corrected to contain exactly one valid ECR address.
+
+```bash
+sed -i 's|^[[:space:]]*image:.*|          image: 003678937492.dkr.ecr.eu-north-1.amazonaws.com/dev/claimdesk:latest|' k8s/app.yaml
+kubectl apply -f k8s/app.yaml
+```
+
+The old pods occupied capacity during the rolling update. The application was scaled down and then restored to the required replica count in the lab.
+
+```bash
+kubectl scale deployment claimdesk --replicas=0 -n default
+kubectl scale deployment claimdesk --replicas=2 -n default
+```
+
+This is a classroom recovery procedure, not a zero-downtime production rollout strategy.
+
+### 6.2 Pod scheduling capacity
+
+One application pod remained Pending. The scheduler reported that all three nodes had too many pods. Each worker supported four pods, giving 12 total slots, including system workloads.
+
+Unused, personally created Nginx test deployments were scaled down to release capacity:
 
 ```bash
 kubectl scale deployment naseema --replicas=0 -n default
 kubectl scale deployment vilas-nginx --replicas=0 -n vilas
+kubectl get pods -n default -o wide -w
 ```
 
-An incorrectly duplicated image address also initially caused `InvalidImageName`. The image field was corrected to the ECR address shown above and the manifest reapplied. Because the rolling update had insufficient pod capacity, ClaimDesk was scaled to zero and then back to two replicas. This was a classroom troubleshooting measure, not a zero-downtime production rollout.
+Both application replicas eventually reached Running. The exact final Metrics Server replica adjustment was not independently recorded, so it is not claimed as a verified action.
 
-## 6. Port Forwarding
+**Learning:** Scheduling requires available pod slots as well as sufficient CPU, memory and networking capacity. A valid image does not guarantee immediate scheduling.
+
+## 7. Application Access and Health Verification
+
+Terminal 1 established local access to the ClaimDesk Service:
 
 ```bash
-kubectl port-forward svc/claimdesk 8080:80
+kubectl port-forward svc/claimdesk 8080:80 -n default
 ```
 
-The forwarding process was kept running in the first EC2 terminal. A second terminal on the same EC2 instance was used to issue API requests. This provides temporary local access without exposing a public load balancer.
-
-From a second terminal:
+Terminal 2 was opened on the same EC2 machine to test the API:
 
 ```bash
 curl http://localhost:8080/health
+curl http://localhost:8080/claims
 ```
 
-Output:
+Observed health response:
 
 ```json
 {"status":"ok"}
 ```
 
-## 7. Database Seeding
+Initial claims response:
 
-The initial `GET /claims` returned `[]`, confirming that the database was empty. The existing `scripts/seed.py` was executed without modifying its source code. The first attempt failed because `httpx` was missing from the management VM. Installed virtual environment support, created an isolated Python environment and installed `httpx` to resolve the dependency error.
+```json
+[]
+```
+
+The API was accessible and the database initially contained no claims. Port forwarding was kept active while running the requests.
+
+## 8. Database Seeding and Functional Verification
+
+The supplied `scripts/seed.py` creates sample claims through the application API. No changes to the script or PostgreSQL manifest were required.
+
+The initial execution failed because `httpx` was missing from the EC2 host Python environment. The dependency was installed in an isolated virtual environment.
 
 ```bash
 apt install -y python3-venv
@@ -106,7 +216,7 @@ pip install httpx
 python scripts/seed.py http://localhost:8080
 ```
 
-Output:
+Observed output:
 
 ```text
 created claim 1 Priya Nair
@@ -115,102 +225,133 @@ created claim 3 Fatima Shaikh
 created claim 4 Rahul Verma
 ```
 
+Verified the inserted records:
+
 ```bash
 curl http://localhost:8080/claims
 ```
 
-The API returned four sample claims, all with status `submitted`. The script sent HTTP requests to ClaimDesk, which inserted the records into PostgreSQL. This verified the complete application-to-database path, not merely pod startup.
+| ID | Customer | Claim type | Amount | Status |
+|---|---|---|---:|---|
+| 1 | Priya Nair | motor | 45000 | submitted |
+| 2 | Arjun Mehta | health | 128500 | submitted |
+| 3 | Fatima Shaikh | property | 76000 | submitted |
+| 4 | Rahul Verma | travel | 18200 | submitted |
 
-| ID | Customer | Claim type | Amount |
-|---|---|---|---:|
-| 1 | Priya Nair | Motor | 45000.00 |
-| 2 | Arjun Mehta | Health | 128500.00 |
-| 3 | Fatima Shaikh | Property | 76000.00 |
-| 4 | Rahul Verma | Travel | 18200.00 |
+All four claims were retrieved successfully. This verified API accessibility, application-to-database communication, and successful insertion and retrieval of records.
 
-## 8. Kubernetes Self-Healing
+## 9. Application Pod Failure and Self-Healing
 
-### Before application pod deletion
+### Before deletion
 
-Recorded pod details from the available terminal observations (not a verbatim full command output):
+| Pod | Ready | Status | Node (recorded) |
+|---|---|---|---|
+| claimdesk-548fbbfccd-8fd6p | 1/1 | Running | Not recorded |
+| claimdesk-548fbbfccd-8ntlp | 1/1 | Running | ip-192-168-63-0.eu-north-1.compute.internal |
+| postgres-5b8785d7fd-8487w | 1/1 | Running | ip-192-168-63-0.eu-north-1.compute.internal |
 
-| Pod | Status | Node |
-|---|---|---|
-| claimdesk-548fbbfccd-8fd6p | Running | Not recorded |
-| claimdesk-548fbbfccd-8ntlp | Running | ip-192-168-63-0.eu-north-1.compute.internal |
-| postgres-5b8785d7fd-8487w | Running | ip-192-168-63-0.eu-north-1.compute.internal |
+One application pod was deliberately deleted:
 
 ```bash
 kubectl delete pod claimdesk-548fbbfccd-8fd6p -n default
 kubectl get pods -n default -o wide -w
 ```
 
-### After application pod deletion
+### After deletion and recovery
 
-Recorded pod details from the watch output:
+| Pod | Ready | Status | Node |
+|---|---|---|---|
+| claimdesk-548fbbfccd-sd854 | 1/1 | Running | ip-192-168-29-119.eu-north-1.compute.internal |
+| claimdesk-548fbbfccd-8ntlp | 1/1 | Running | ip-192-168-63-0.eu-north-1.compute.internal |
+| postgres-5b8785d7fd-8487w | 1/1 | Running | ip-192-168-63-0.eu-north-1.compute.internal |
 
-| Pod | Status | Node |
-|---|---|---|
-| claimdesk-548fbbfccd-sd854 | Running | ip-192-168-29-119.eu-north-1.compute.internal |
-| claimdesk-548fbbfccd-8ntlp | Running | ip-192-168-63-0.eu-north-1.compute.internal |
-| postgres-5b8785d7fd-8487w | Running | ip-192-168-63-0.eu-north-1.compute.internal |
+The replacement pod progressed through ContainerCreating and reached Running at approximately 44 seconds of pod age. The other application replica and database pod remained running.
 
-The replacement pod reached Running at approximately 44 seconds of age (as observed in the watch output). Kubernetes automatically recreated the deleted pod and maintained the desired replica count of two. The original deleted pod's node was not recorded, so a change of node cannot be confirmed. The remaining application pod and PostgreSQL pod continued running. A separate claims query immediately after application pod deletion was not recorded.
+The Deployment manages a ReplicaSet that reconciles actual pod count with the desired count of two. The scheduler assigned the replacement to an available worker node. No manual creation of a replacement pod was required.
 
-## 9. PostgreSQL Pod Deletion and Data Persistence
+The original deleted pod's node was not captured, so a node migration cannot be confirmed. A separate claims API check immediately after application pod deletion was not recorded.
+
+## 10. PostgreSQL Pod Deletion and Data Persistence
+
+The database pod was deleted to test whether Kubernetes workload recovery also preserves database records.
 
 ```bash
 kubectl delete pod postgres-5b8785d7fd-8487w -n default
 kubectl get pods -n default -o wide -w
 ```
 
-- Deleted pod: `postgres-5b8785d7fd-8487w`
-- Replacement pod: `postgres-5b8785d7fd-244z5`
-- Replacement reached Running at approximately 42 seconds of age.
+| Observation | Before deletion | After recovery |
+|---|---|---|
+| PostgreSQL pod | postgres-5b8785d7fd-8487w | postgres-5b8785d7fd-244z5 |
+| Status | Running | Running |
+| Stored claims | 4 | 0 |
+
+The replacement PostgreSQL pod reached Running at approximately 42 seconds of pod age. Both ClaimDesk replicas remained running.
 
 ```bash
 curl http://localhost:8080/claims
 ```
 
-Output:
+Observed response:
 
 ```json
 []
 ```
 
-All four previously inserted claims were lost because PostgreSQL used `emptyDir` storage, which is tied to the lifetime of the pod. Kubernetes recreated the database pod but did not restore its data. A PersistentVolume and PersistentVolumeClaim can provide storage independent of the pod lifecycle.
+The original PostgreSQL pod used an `emptyDir` volume. Deleting the pod removed its associated storage, and the replacement started with a fresh database. Kubernetes restored the database workload but not the deleted data.
 
-## 10. Key Learnings
+PersistentVolumes and PersistentVolumeClaims can provide storage independent of a pod's lifetime. Persistent storage was not implemented in this exercise; the data loss was an intentional demonstration.
 
-- Deployments maintain the desired replica count and automatically replace deleted pods.
-- Services provide stable network access to application pods.
-- ConfigMaps and Secrets supply application configuration.
-- Port forwarding provides local access to Kubernetes Services.
-- Pod scheduling depends on available worker-node capacity.
-- Kubernetes self-healing does not automatically restore lost database data.
-- Stateful applications require persistent storage to retain data across pod replacement.
+## 11. Important Kubernetes Concepts and Commands
 
-## 11. Definition of Done — Kubernetes
+| Concept | Practical understanding |
+|---|---|
+| Deployment / ReplicaSet | Maintains desired application replicas |
+| Service / DNS | Stable access to changing pod endpoints |
+| ConfigMap / Secret | Separates configuration and credentials from application code |
+| Scheduler | Assigns pods to eligible worker nodes |
+| Port forwarding | Enables local API testing without a public Service |
+| Self-healing | Replaces missing managed pods |
+| emptyDir | Temporary storage tied to a pod's lifetime |
+| PV / PVC | Persistent storage resources and claims |
+
+| Command | Purpose |
+|---|---|
+| `kubectl get nodes` | Verify worker availability |
+| `kubectl get pods -A` | Inspect workloads across namespaces |
+| `kubectl get pods -o wide` | Inspect pod status, IP and node |
+| `kubectl describe pod <pod>` | Diagnose scheduling and container events |
+| `kubectl get deployments` | Inspect desired and available replicas |
+| `kubectl get svc` | Inspect Service endpoints and ports |
+| `kubectl apply -f <file>` | Apply declarative resource configuration |
+| `kubectl scale deployment <name> --replicas=<n>` | Change desired replica count |
+| `kubectl get pods -w` | Monitor changes continuously |
+| `kubectl delete pod <pod>` | Test managed pod replacement |
+| `kubectl port-forward svc/claimdesk 8080:80` | Access the application locally |
+
+The table includes diagnostic reference commands in addition to the recorded execution steps above.
+
+## 12. Definition of Done
 
 | Requirement | Result |
 |---|---|
-| Complete all three Kubernetes TODOs | Completed |
-| Two ClaimDesk pods and one PostgreSQL pod Running | Completed |
-| GET /claims through port-forward returns four sample claims | Verified before database pod deletion |
+| EKS cluster accessible | Completed |
+| Application image available in ECR | Completed |
+| Three manifest TODOs completed | Completed |
+| Two ClaimDesk pods and one PostgreSQL pod running | Verified |
+| Health endpoint accessible | Verified |
+| Four claims seeded and retrieved | Verified |
 | Deleted application pod automatically replaced | Verified |
-| PostgreSQL pod deletion and data loss documented | Verified |
-| Before/after pod details documented | Completed with available observations |
-| Submit updated app.yaml and notes.md to GitHub fork | Final submission not independently verified |
+| PostgreSQL replacement and data loss observed | Verified |
+| Practical observations documented | Completed |
+| Final GitHub submission | Pending verification |
 
-## 12. Submission Scope
+## 13. Submission Scope
 
-- `claims-app/k8s/app.yaml`: updated deployment manifest.
-- `days/day-01/notes.md`: append this Kubernetes section to the existing Docker documentation for the complete Day 1 submission.
-- `claims-app/k8s/config.yaml`: do not commit the modified credentials.
-- `claims-app/k8s/postgres.yaml` and `claims-app/scripts/seed.py`: unchanged; no new commit required for these files.
+Submit the updated `claims-app/k8s/app.yaml` and this Kubernetes documentation. Preserve the earlier Docker documentation. Do not commit the modified `claims-app/k8s/config.yaml`, because it contains credentials and is already tracked by Git. The existing `postgres.yaml` and `scripts/seed.py` were executed without modification and require no new commit.
 
-## 13. Conclusion
+The original assignment specifies `days/day-01/notes.md`; this Kubernetes-only document is organized as Day 2 to match the separate lab-day submission. Merge it into the original notes if the evaluator requires a single Day 1 submission.
 
-Successfully deployed ClaimDesk on Amazon EKS, verified application and database connectivity, seeded four sample claims and demonstrated automatic pod replacement. PostgreSQL pod deletion resulted in loss of the four claims because the deployment used `emptyDir` storage. The lab demonstrated that Kubernetes self-healing restores workloads but does not guarantee data persistence.
+## 14. Conclusion
 
-The modified `claims-app/k8s/config.yaml` must not be committed because it contains database credentials. Persistent storage was not implemented in this exercise.
+ClaimDesk was successfully deployed on AWS EKS with two application replicas and one PostgreSQL replica. API testing confirmed that four sample claims could be inserted and retrieved. Application pod deletion demonstrated automatic recovery, while PostgreSQL pod deletion demonstrated that workload availability does not guarantee data durability. The lab established practical understanding of Kubernetes deployment, service networking, configuration management, scheduling, troubleshooting and storage lifecycle.

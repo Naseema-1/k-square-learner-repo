@@ -1,3 +1,5 @@
+> **The program now runs on AWS.** Use the setup guide shared in the cohort channel for each day. The Google Cloud steps below are kept only for reference.
+
 # Setup: your Google Cloud workspace for the program
 
 Everything in this program runs on **Google Cloud (GCP)**, in your own project. You work on **your own small Linux machine in Google Cloud** (a virtual machine, or VM, called `fde-vm`). You open its terminal from your browser, so you install nothing on your laptop.
@@ -107,6 +109,12 @@ gcloud auth configure-docker asia-south1-docker.pkg.dev --quiet
 
 The last command lets Docker on your VM send images to your registry in Mumbai. It prints "Docker configuration file updated."
 
+```
+gcloud auth application-default login --no-launch-browser
+```
+
+A second sign-in, used by Terraform from Day 2 (Terraform does not use the first one). Same steps as above: type Y if asked, open the link, choose your account, tick **Select all** if shown, click **Allow**, and paste the code back. It ends with "Credentials saved to file".
+
 ### 9. Create your Kubernetes cluster (5 to 8 minutes)
 
 ```
@@ -194,11 +202,19 @@ The first command stops the cluster's machines (the cluster itself is kept). The
 **Start of the day:**
 
 1. In the Google Cloud website, open **Compute Engine**, then **VM instances**. Tick `fde-vm` and click **Start / Resume** (top of the list). Wait until it shows a green tick, then click **SSH**.
-2. In the VM terminal:
+2. In the VM terminal, start the cluster's machines. **On Day 1:**
 
 ```
 gcloud container clusters resize fde --zone asia-south1-a --num-nodes 2 --quiet
 ```
+
+**From Day 2 on** (Terraform manages the cluster and there is a database too), use the start script instead. It starts the database, then the cluster's machines, and connects kubectl (3 to 5 minutes):
+
+```
+bash ~/fde/scripts/start-day.sh
+```
+
+3. Then:
 
 ```
 cd ~/fde
@@ -212,13 +228,21 @@ git fetch --tags --force
 kubectl get nodes
 ```
 
-The first command starts the cluster's machines (2 to 3 minutes). You are ready when `kubectl get nodes` shows 2 nodes Ready.
+You are ready when `kubectl get nodes` shows 2 nodes Ready.
 
-**End of the day,** in the VM terminal:
+**End of the day,** in the VM terminal. **On Day 1:**
 
 ```
 gcloud container clusters resize fde --zone asia-south1-a --num-nodes 0 --quiet
 ```
+
+**From Day 2 on**, instead:
+
+```
+bash ~/fde/scripts/stop-day.sh
+```
+
+It stops the cluster's machines and the database. Their data is kept. Two yellow warnings about "Resource targeting" are expected. **Then, every day,** stop the VM:
 
 ```
 sudo poweroff
@@ -251,6 +275,8 @@ sudo poweroff
 | A pod shows `ImagePullBackOff` with `403` or `denied` | Do step 11 again, then wait a minute. |
 | `kubectl`: `connection refused` or `no configuration` | Run `gcloud container clusters get-credentials fde --zone asia-south1-a`. |
 | `kubectl get nodes` shows no nodes | The cluster's machines are stopped. Run the resize command with `--num-nodes 2`. |
+| **MISSING** next to "Terraform is installed" | Run `bash scripts/setup-vm.sh` again from `~/fde`. |
+| **MISSING** next to "Terraform can sign in to Google as you", or Terraform says `insufficient authentication scopes` or `could not find default credentials` | Run `gcloud auth application-default login --no-launch-browser` (step 8). |
 | `No module named httpx` | Run `source ~/fde-venv/bin/activate`. |
 | The SSH window closed or froze | Click **SSH** on `fde-vm` again. Your VM keeps running and your files are kept. |
 | `fatal: destination path ... already exists` | You cloned before. Skip the clone and run `cd ~/fde`. |
